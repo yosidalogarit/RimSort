@@ -610,6 +610,47 @@ class SteamcmdInterface:
             logger.error(f"Failed to launch SteamCMD terminal: {e}")
             raise  # Re-raise so the caller can display the error to the user
 
+    def ensure_mods_link(
+        self, local_mods_path: str, workshop_path: str | None = None
+    ) -> bool:
+        """Make sure SteamCMD downloads end up in the local mods folder.
+
+        The link is created during setup, but goes stale when the local mods
+        folder changes and is absent when an existing SteamCMD is reused.
+        Downloads would then succeed without showing up in the game.
+
+        :param local_mods_path: The active instance's local mods folder.
+        :param workshop_path: The active instance's Workshop folder. Nothing is
+            linked when it reads mods straight from the SteamCMD folder.
+        :return: False if the link is needed and could not be created.
+        """
+        link = Path(self.steamcmd_content_path) / "294100"
+        if workshop_path and Path(workshop_path) == link:
+            return True
+
+        is_link = symlink.is_junction_or_link(link)
+        if link.exists() and link.resolve() == Path(local_mods_path).resolve():
+            return True
+        if not is_link and link.is_dir() and any(link.iterdir()):
+            logger.warning(
+                f"{link} already contains mods. Not linking it to {local_mods_path}"
+            )
+            return True
+
+        logger.info(f"Linking SteamCMD downloads to {local_mods_path}")
+        try:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if is_link and not link.exists():
+                os.unlink(link)
+        except OSError as e:
+            show_warning(
+                "Failed to Create Symlink",
+                f"Failed to create symlink for {sys.platform}",
+                details=f"Error: {type(e).__name__}: {e!s}",
+            )
+            return False
+        return self.create_symlink(local_mods_path, str(link), show_dialogues=False)
+
     def check_for_steamcmd(self, prefix: str) -> bool:
         executable_name = os.path.split(self.steamcmd)[1] if self.steamcmd else None
         if executable_name is None:
@@ -910,28 +951,9 @@ class SteamcmdInterface:
                         symlink_source_path, symlink_destination_path, runner=runner
                     )
             else:  # Symlink/junction does not exist
-                answer = show_dialogue_conditional(
-                    self.translate("SteamcmdInterface", "Create Symlink?"),
-                    self.translate(
-                        "SteamcmdInterface", "Do you want to create a symlink?"
-                    ),
-                    self.translate(
-                        "SteamcmdInterface",
-                        "The symlink makes SteamCMD download mods to the local mods folder"
-                        + " and is required for SteamCMD mod downloads to work correctly.",
-                    ),
-                    self.translate(
-                        "SteamcmdInterface",
-                        "New symlink:<br>[{symlink_source_path}] -> ",
-                    ).format(
-                        symlink_source_path=symlink_source_path,
-                    )
-                    + symlink_destination_path,
+                self.setup = self.create_symlink(
+                    symlink_source_path, symlink_destination_path, runner=runner
                 )
-                if answer == QMessageBox.StandardButton.Yes:
-                    self.setup = self.create_symlink(
-                        symlink_source_path, symlink_destination_path, runner=runner
-                    )
 
 
 if __name__ == "__main__":

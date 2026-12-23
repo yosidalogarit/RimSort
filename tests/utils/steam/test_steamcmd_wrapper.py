@@ -76,3 +76,70 @@ def test_download_mods_sets_console_log_path(
     )
     assert (tmp_path / "home" / ".config").is_dir()
     assert (tmp_path / "home" / ".local" / "share").is_dir()
+
+
+class TestEnsureModsLink:
+    @pytest.fixture
+    def iface(self, tmp_path: Path) -> SteamcmdInterface:
+        iface = SteamcmdInterface.__new__(SteamcmdInterface)
+        iface.steamcmd_content_path = str(tmp_path / "steam" / "content")
+        return iface
+
+    @pytest.fixture
+    def mods(self, tmp_path: Path) -> Path:
+        mods = tmp_path / "GOG Games" / "RimWorld" / "Mods"
+        mods.mkdir(parents=True)
+        return mods
+
+    @staticmethod
+    def _link(iface: SteamcmdInterface) -> Path:
+        return Path(iface.steamcmd_content_path) / "294100"
+
+    def test_creates_missing_link(self, iface: SteamcmdInterface, mods: Path) -> None:
+        assert iface.ensure_mods_link(str(mods))
+        assert self._link(iface).resolve() == mods.resolve()
+
+    @pytest.mark.parametrize("old_folder_exists", [True, False])
+    def test_repoints_stale_link(
+        self,
+        iface: SteamcmdInterface,
+        mods: Path,
+        tmp_path: Path,
+        old_folder_exists: bool,
+    ) -> None:
+        old_mods = tmp_path / "Old" / "Mods"
+        old_mods.mkdir(parents=True)
+        (old_mods / "keep.txt").write_text("mine")
+        assert iface.ensure_mods_link(str(old_mods))
+        if not old_folder_exists:
+            old_mods.rename(tmp_path / "moved")
+
+        assert iface.ensure_mods_link(str(mods))
+
+        assert self._link(iface).resolve() == mods.resolve()
+        kept = old_mods if old_folder_exists else tmp_path / "moved"
+        assert (kept / "keep.txt").read_text() == "mine"
+
+    def test_correct_link_is_left_alone(
+        self, iface: SteamcmdInterface, mods: Path
+    ) -> None:
+        iface.ensure_mods_link(str(mods))
+        with patch.object(SteamcmdInterface, "create_symlink") as create:
+            assert iface.ensure_mods_link(str(mods))
+        create.assert_not_called()
+
+    def test_folder_with_mods_is_never_replaced(
+        self, iface: SteamcmdInterface, mods: Path
+    ) -> None:
+        (self._link(iface) / "111").mkdir(parents=True)
+        assert iface.ensure_mods_link(str(mods))
+        assert (self._link(iface) / "111").is_dir()
+
+    def test_workshop_folder_inside_steamcmd_is_respected(
+        self, iface: SteamcmdInterface, mods: Path
+    ) -> None:
+        link = self._link(iface)
+        link.mkdir(parents=True)
+        assert iface.ensure_mods_link(str(mods), str(link))
+        assert list(mods.iterdir()) == []
+        assert link.resolve() == link.parent.resolve() / "294100"
