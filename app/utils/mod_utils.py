@@ -215,29 +215,24 @@ def filter_eligible_mods_for_update(
             continue
 
         # ── Resolve internal timestamp ──────────────────────────────────
-        # ``internal_time`` = when we last had the mod on disk.
-        # We try two sources and take the more recent one:
-        #   1. File mtime  (mod.internal_time_touched) – the mod folder's
-        #      last-modified time on the filesystem.
-        #   2. ACF time_updated  (aux DB) – the timestamp written by
+        # ``internal_time`` = version of the mod we have on disk:
+        #   1. ACF time_updated  (aux DB) – the Workshop version recorded by
         #      Steam/SteamCMD when it last downloaded the mod.
+        #   2. File mtime  (mod.internal_time_touched) – only when there is no
+        #      ACF record, e.g. for mods copied in from another manager.
         #
-        # Steam/SteeamCMD often preserve original workshop upload timestamps
-        # as file mtimes, making source #1 unreliable.  We therefore prefer
-        # source #2 when it is available *and* more recent.
+        # The mtime must not override the ACF: copying the mods folder or
+        # adding a file to a mod bumps it, which would hide real updates.
         internal_time: int | None = None
         timestamp_source: str = "none"
 
-        raw_touched = mod.internal_time_touched
-        if raw_touched > 0:
-            internal_time = raw_touched
-            timestamp_source = "internal_time_touched"
-
         _, aux_entry = metadata_controller.get_metadata_with_path(path)
-        if aux_entry is not None and aux_entry.acf_time_updated > 0:  # noqa: SIM102
-            if internal_time is None or aux_entry.acf_time_updated > internal_time:
-                internal_time = aux_entry.acf_time_updated
-                timestamp_source = "acf_time_updated"
+        if aux_entry is not None and aux_entry.acf_time_updated > 0:
+            internal_time = aux_entry.acf_time_updated
+            timestamp_source = "acf_time_updated"
+        elif mod.internal_time_touched > 0:
+            internal_time = mod.internal_time_touched
+            timestamp_source = "internal_time_touched"
 
         # 0 signals "no valid internal timestamp" in the decision logic below
         if internal_time is None:

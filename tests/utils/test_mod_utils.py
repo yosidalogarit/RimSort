@@ -218,12 +218,11 @@ class TestFilterEligibleModsForUpdate:
         assert len(result) == 1
         assert result[0]["name"] == "Test Mod"
 
-    def test_internal_time_touched_preferred_over_acf_fallback(self) -> None:
-        """When file mtime is more recent than acf_time_updated, it is used."""
+    def test_newer_folder_mtime_does_not_hide_update(self) -> None:
+        """Touching or copying a mod folder must not mask an available update."""
         mod = _make_update_mod(mod_path="/mods/test2")
-        # internal_time_touched=3000 > external=2000 => not eligible
-        # acf_time_updated=1000 < external=2000 => would be eligible if used
-        # max(3000, 1000) = 3000, so uses file mtime
+        # acf_time_updated=1000 < external=2000 => eligible, even though the
+        # folder itself was modified (3000) after the update was published
         with (
             patch("os.path.exists", return_value=True),
             patch("os.path.getmtime", return_value=3000.0),
@@ -234,18 +233,26 @@ class TestFilterEligibleModsForUpdate:
                 external_time_updated=2000,
             )
             result = filter_eligible_mods_for_update({"/mods/test2": mod})
-        assert len(result) == 0, (
-            "Should use the more recent of internal_time_touched and acf_time_updated"
-        )
+        assert len(result) == 1
+
+    def test_folder_mtime_used_without_acf_record(self) -> None:
+        """Mods copied in from another manager fall back to the folder mtime."""
+        mod = _make_update_mod(mod_path="/mods/copied")
+        with (
+            patch("os.path.exists", return_value=True),
+            patch("os.path.getmtime", return_value=3000.0),
+        ):
+            self._setup_aux_timestamps("/mods/copied", external_time_updated=2000)
+            result = filter_eligible_mods_for_update({"/mods/copied": mod})
+        assert len(result) == 0
 
     def test_acf_time_updated_preferred_when_more_recent_than_file_mtime(
         self,
     ) -> None:
-        """acf_time_updated is used when it is more recent than file mtime."""
+        """acf_time_updated is used over an older file mtime."""
         mod = _make_update_mod(mod_path="/mods/test3")
         # internal_time_touched=1000 < external=2000 => would be eligible
         # acf_time_updated=3000 > external=2000 => not eligible (up-to-date)
-        # max(1000, 3000) = 3000, so uses acf_time_updated
         with (
             patch("os.path.exists", return_value=True),
             patch("os.path.getmtime", return_value=1000.0),
@@ -256,9 +263,7 @@ class TestFilterEligibleModsForUpdate:
                 external_time_updated=2000,
             )
             result = filter_eligible_mods_for_update({"/mods/test3": mod})
-        assert len(result) == 0, (
-            "Should use acf_time_updated when it is more recent than file mtime"
-        )
+        assert len(result) == 0, "Should use acf_time_updated rather than file mtime"
 
     def test_no_internal_timestamps_at_all(self) -> None:
         """Mods with no internal_time_touched and no acf_time_updated are included."""
