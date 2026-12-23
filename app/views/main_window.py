@@ -334,6 +334,8 @@ class MainWindow(QMainWindow):
         self.menu_bar_controller._on_set_current_instance(
             self.settings.current_instance
         )
+        # Restore mods from an interrupted update before scanning for them
+        self.main_content_panel.recover_interrupted_updates()
         # REFRESH CONFIGURED METADATA
         self.main_content_panel._do_refresh(is_initial=is_initial)
         # If the window was closed during scanning, skip remaining initialization

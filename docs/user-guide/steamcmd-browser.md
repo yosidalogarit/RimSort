@@ -27,6 +27,10 @@ On Linux, RimSort keeps SteamCMD's user configuration in a dedicated `home`
 directory inside the configured SteamCMD prefix. This prevents SteamCMD from
 changing the desktop Steam client's library configuration.
 
+SteamCMD downloads into your local mods folder through a link that RimSort creates.
+RimSort checks that link before every download and repoints it when your local mods
+folder has changed, for example after moving or reinstalling the game.
+
 ## Using the Workshop Browser
 
 The Steam Workshop Browser is an embedded web view of the Steam Community that lets you
@@ -74,14 +78,17 @@ RimSort tracks mods you have downloaded via SteamCMD using the
 refreshed.
 
 When checking, RimSort compares the update timestamps recorded for your installed
-SteamCMD mods (the `timeupdated` value in the `.acf` file and the mod folder's
-modification time) against the latest timestamps reported by the Steam WebAPI. Outdated
+SteamCMD mods (the `timeupdated` value in the `.acf` file, or the mod folder's
+modification time for mods SteamCMD has no record of) against the latest timestamps
+reported by the Steam WebAPI. Outdated
 mods appear in the *Workshop Mod Updater* panel, where you can re-download them either
 via SteamCMD or by subscribing again through the Steam client (Steamworks API).
 
 If you would rather replace a mod with a clean copy on every update, enable
 **Delete before update** under *Settings &rarr; Internal Tools &rarr; SteamCMD*.
-This removes the existing mod folder before re-downloading. Note that, because RimSort
+This moves the existing mod folder aside before re-downloading and deletes it once the
+new copy has arrived. If the download fails or is stopped, the installed version is put
+back. Note that, because RimSort
 relies on the `.acf` file for update detection, clearing the `.acf` file may interfere
 with update checks &mdash; see [Troubleshooting SteamCMD](#troubleshooting-steamcmd)
 below.

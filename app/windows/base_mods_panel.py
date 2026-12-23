@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -33,7 +31,7 @@ from app.utils.button_factory import ButtonConfig, ButtonFactory, ButtonType
 from app.utils.event_bus import EventBus
 from app.utils.generic import platform_specific_open
 from app.utils.mod_info import ModInfo
-from app.utils.mod_utils import get_mod_path_from_pfid, resolve_aux_timestamps
+from app.utils.mod_utils import resolve_aux_timestamps
 from app.views.deletion_menu import ModDeletionMenu
 from app.views.mod_info_panel import ClickablePathLabel
 
@@ -390,8 +388,7 @@ class BaseModsPanel(QWidget):
         filtered_steamcmd_pfids = self._filter_empty_pfids(steamcmd_pfids)
 
         if filtered_steamcmd_pfids:
-            self._delete_selected_mods(pfid_column, OperationMode.STEAMCMD)
-            EventBus().do_steamcmd_download.emit(filtered_steamcmd_pfids)
+            EventBus().do_steamcmd_update.emit(filtered_steamcmd_pfids)
 
         if steam_pfids:
             self._emit_steamworks_api_call(steamworks_cmd, steam_pfids)
@@ -552,28 +549,6 @@ class BaseModsPanel(QWidget):
         else:
             # Return constant function for string mode
             return lambda _: mode
-
-    def _delete_selected_mods(
-        self, pfid_column: int, mode: OperationMode | str | int
-    ) -> None:
-        delete_before_update_state = self.settings.steamcmd_delete_before_update
-        if delete_before_update_state:
-            pfid_fn = self._get_selected_text_by_column(pfid_column)
-            get_mode = self._resolve_mode_getter(mode)
-
-            pfid_mode_pairs = self._run_for_selected_rows(
-                lambda row: (pfid_fn(row), get_mode(row))
-            )
-            for pfid, mod_mode in pfid_mode_pairs:
-                if mod_mode == OperationMode.STEAMCMD.value:
-                    mod_path = get_mod_path_from_pfid(pfid)
-                    if mod_path and os.path.exists(mod_path):
-                        try:
-                            shutil.rmtree(mod_path)
-                        except Exception as e:
-                            logger.error(
-                                f"Error deleting mod directory {mod_path}: {e}"
-                            )
 
     def _configure_button(
         self,

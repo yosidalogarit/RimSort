@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from app.utils.app_info import AppInfo
 from app.utils.event_bus import EventBus
 from app.utils.generic import apply_launch_prefix
+from app.utils.steam.steamcmd.update_backup import ModUpdateBackup
 from app.utils.steam.webapi.wrapper import (
     ISteamRemoteStorage_GetPublishedFileDetails,
 )
@@ -60,6 +61,7 @@ class RunnerPanel(QWidget):
     """
 
     closing_signal = Signal()
+    update_backup: ModUpdateBackup | None = None
 
     def __init__(
         self,
@@ -231,6 +233,7 @@ class RunnerPanel(QWidget):
     def closeEvent(self, event: QCloseEvent) -> None:
         self.closing_signal.emit()
         self._do_kill_process()
+        self._restore_unfinished_updates()
         event.accept()
         self.destroy()
 
@@ -245,6 +248,9 @@ class RunnerPanel(QWidget):
         """Safely terminate the running process and all its child processes."""
         if not self.process or self.process.state() != QProcess.ProcessState.Running:
             return
+
+        # Set first: finished() runs while we wait for the process below
+        self.process_killed = True
 
         try:
             # Get the parent process ID
@@ -274,7 +280,6 @@ class RunnerPanel(QWidget):
                 logger.warning("Process did not terminate gracefully, forcing kill")
                 self.process.kill()
 
-            self.process_killed = True
             logger.debug(f"Process {pid} terminated successfully")
 
             if self._is_process_running("steamcmd"):
@@ -600,6 +605,8 @@ class RunnerPanel(QWidget):
         ):
             # Remove the current PFID from tracking if it was successfully downloaded
             self.steamcmd_download_tracking.remove(self.steamcmd_current_pfid)
+            if self.update_backup is not None and self.steamcmd_current_pfid:
+                self.update_backup.discard(self.steamcmd_current_pfid)
             EventBus().steamcmd_mod_download_succeeded.emit(self.steamcmd_current_pfid)
             self.progress_bar.setValue(self.progress_bar.value() + 1)
         elif "ERROR! Download item " in line:
@@ -668,13 +675,15 @@ class RunnerPanel(QWidget):
 
         If the completed process was a SteamCMD batch download and additional
         batches are still pending, the next batch is started automatically
-        instead of showing the final completion dialog.
+        instead of showing the final completion dialog. Killing the process
+        leaves them pending, so restarting it resumes the whole download.
         """
         # Skip detailed output in dry run mode
         if not self.todds_dry_run_support:
             # Show completion status
+            was_killed = self.process_killed
             status_message = (
-                "Subprocess killed!" if self.process_killed else "Subprocess completed."
+                "Subprocess killed!" if was_killed else "Subprocess completed."
             )
             self.message(status_message)
             self.process_killed = False  # Reset the kill flag
@@ -684,11 +693,15 @@ class RunnerPanel(QWidget):
                 # If more batches remain, start the next one instead of
                 # finalising.  _handle_steamcmd_completion() is only called
                 # once every batch has been processed.
-                if self._pending_steamcmd_batches and not self.redownloading:
+                if (
+                    self._pending_steamcmd_batches
+                    and not self.redownloading
+                    and not was_killed
+                ):
                     self._start_next_steamcmd_batch()
                     return
                 self._stop_steamcmd_log_tail()
-                self._handle_steamcmd_completion()
+                self._handle_steamcmd_completion(was_killed)
             elif "todds" in self.windowTitle():
                 self._handle_todds_completion()
 
@@ -732,11 +745,34 @@ class RunnerPanel(QWidget):
         self.process.finished.connect(self.finished)
         self.process.start()
 
-    def _handle_steamcmd_completion(self) -> None:
-        """Handle SteamCMD-specific completion tasks."""
+    def _restore_unfinished_updates(self) -> None:
+        """Put back the installed copy of any mod that did not update."""
+        if self.update_backup is None:
+            return
+        restored, failed = self.update_backup.restore_all()
+        if restored:
+            self.message(
+                f"Kept the installed version of {len(restored)} mod(s) that did not update: {', '.join(restored)}"
+            )
+        if failed:
+            self.message(
+                f"Unable to restore {len(failed)} mod(s), their files are in {self.update_backup.root}: {', '.join(failed)}"
+            )
+
+    def _handle_steamcmd_completion(self, was_killed: bool = False) -> None:
+        """Handle SteamCMD-specific completion tasks.
+
+        :param was_killed: The user stopped the download, so do not offer a retry.
+        """
+        self._restore_unfinished_updates()
+
         # Check if there are any failed downloads to report
         if len(self.steamcmd_download_tracking) == 0:
             self.change_progress_bar_color("success")
+            return
+
+        if was_killed:
+            self.change_progress_bar_color("failure")
             return
 
         # Check and Handle login error
@@ -771,7 +807,13 @@ class RunnerPanel(QWidget):
         )
         if answer == QMessageBox.StandardButton.Yes:
             self.redownloading = True
-            EventBus().do_steamcmd_download.emit(self.steamcmd_download_tracking)
+            event_bus = EventBus()
+            retry_signal = (
+                event_bus.do_steamcmd_download
+                if self.update_backup is None
+                else event_bus.do_steamcmd_update
+            )
+            retry_signal.emit(self.steamcmd_download_tracking)
             self.exit_window()
 
         else:

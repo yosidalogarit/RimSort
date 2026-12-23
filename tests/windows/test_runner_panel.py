@@ -6,8 +6,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from PySide6.QtCore import QProcess
+from PySide6.QtWidgets import QMessageBox
 
 from app.utils.event_bus import EventBus
+from app.utils.steam.steamcmd.update_backup import ModUpdateBackup
 from app.windows.runner_panel import RunnerPanel
 
 
@@ -543,3 +545,81 @@ class TestProgressOffset:
 
         panel.progress_bar.setRange.assert_not_called()
         panel.progress_bar.setValue.assert_called_once_with(55)
+
+
+class TestStoppingAndUnfinishedUpdates:
+    @staticmethod
+    def _panel(tmp_path: Path) -> Any:
+        panel = _make_steamcmd_panel(tmp_path)
+        panel.todds_dry_run_support = False
+        panel.redownloading = False
+        panel._pending_steamcmd_batches = [["222"]]
+        panel.steamcmd_download_tracking = ["111", "222"]
+        panel.windowTitle = MagicMock(return_value="SteamCMD Downloader")
+        panel._start_next_steamcmd_batch = MagicMock()
+        panel._resolve_mod_names = MagicMock(return_value={})
+        panel.change_progress_bar_color = MagicMock()
+        panel.process_complete = MagicMock()
+        panel.message = MagicMock()
+        return panel
+
+    def test_kill_does_not_start_next_batch(self, tmp_path: Path) -> None:
+        panel = self._panel(tmp_path)
+        panel.process_killed = False
+        # QProcess emits finished() from inside waitForFinished()
+        panel.process.waitForFinished.side_effect = lambda _: panel.finished()
+
+        with (
+            patch("app.windows.runner_panel.psutil.Process"),
+            patch("app.windows.runner_panel.show_dialogue_conditional") as retry_prompt,
+        ):
+            panel._do_kill_process()
+
+        panel._start_next_steamcmd_batch.assert_not_called()
+        retry_prompt.assert_not_called()
+        # Kept, so that restarting the process resumes the whole download
+        assert panel._pending_steamcmd_batches == [["222"]]
+        assert panel.process_killed is False
+
+    def test_next_batch_still_starts_after_normal_exit(self, tmp_path: Path) -> None:
+        panel = self._panel(tmp_path)
+        panel.process_killed = False
+        panel.finished()
+        panel._start_next_steamcmd_batch.assert_called_once()
+
+    def test_failed_update_is_restored_and_retried_as_update(
+        self, tmp_path: Path, qapp: Any
+    ) -> None:
+        mods = tmp_path / "Mods"
+        for pfid in ("111", "222"):
+            (mods / pfid).mkdir(parents=True)
+            (mods / pfid / "version").write_text("old")
+        panel = self._panel(tmp_path)
+        panel._pending_steamcmd_batches = []
+        panel.process_killed = False
+        panel.exit_window = MagicMock()
+        panel.update_backup = ModUpdateBackup(mods)
+        for pfid in ("111", "222"):
+            assert panel.update_backup.stash(pfid, mods / pfid)
+
+        (mods / "111").mkdir()
+        (mods / "111" / "version").write_text("new")
+        handle = RunnerPanel._handle_steamcmd_output
+        handle(panel, "Downloading item 111...")
+        handle(panel, 'Success. Downloaded item 111 to "x"')
+        handle(panel, "ERROR! Download item 222 failed (Failure).")
+
+        updates: list[list[str]] = []
+        EventBus().do_steamcmd_update.connect(updates.append)
+        try:
+            with patch(
+                "app.windows.runner_panel.show_dialogue_conditional",
+                return_value=QMessageBox.StandardButton.Yes,
+            ):
+                panel.finished()
+        finally:
+            EventBus().do_steamcmd_update.disconnect(updates.append)
+
+        assert (mods / "111" / "version").read_text() == "new"
+        assert (mods / "222" / "version").read_text() == "old"
+        assert updates == [["222"]]

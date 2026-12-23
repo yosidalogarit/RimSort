@@ -80,6 +80,7 @@ from app.utils.schema import ModsConfigStatus, read_rimworld_mod_list
 from app.utils.startup_impact import invalidate_startup_impact_cache
 from app.utils.steam.availability import check_steam_available
 from app.utils.steam.steambrowser.browser import SteamBrowser
+from app.utils.steam.steamcmd.update_backup import ModUpdateBackup
 from app.utils.steam.steamcmd.wrapper import SteamcmdInterface
 from app.utils.steam.steamworks.wrapper import (
     SteamworksGameLaunch,
@@ -284,6 +285,7 @@ class MainContent(QObject):
         )
 
         EventBus().do_steamcmd_download.connect(self._do_download_mods_with_steamcmd)
+        EventBus().do_steamcmd_update.connect(self._do_update_mods_with_steamcmd)
         EventBus().steamcmd_mod_download_succeeded.connect(
             self._on_steamcmd_mod_download_succeeded
         )
@@ -2464,7 +2466,45 @@ class MainContent(QObject):
         if self.steam_browser is not None:
             self.steam_browser.remove_mod_if_queued(publishedfileid)
 
-    def _do_download_mods_with_steamcmd(self, publishedfileids: list[str]) -> None:
+    def recover_interrupted_updates(self) -> None:
+        """Put back mods left aside by an update that RimSort did not outlive."""
+        if (
+            self.steamcmd_runner
+            and self.steamcmd_runner.process
+            and self.steamcmd_runner.process.state() == QProcess.ProcessState.Running
+        ):
+            return
+        local_folder = self.settings.instances[
+            self.settings.current_instance
+        ].local_folder
+        if not local_folder or not os.path.isdir(local_folder):
+            return
+        restored = ModUpdateBackup(local_folder).recover()
+        if restored:
+            logger.warning(f"Restored mods from an interrupted update: {restored}")
+
+    def _stash_mods_for_update(self, publishedfileids: list[str]) -> ModUpdateBackup:
+        """Move the installed copies of mods aside for a clean SteamCMD update."""
+        self.recover_interrupted_updates()
+        backup = ModUpdateBackup(
+            self.settings.instances[self.settings.current_instance].local_folder
+        )
+        wanted = set(publishedfileids)
+        for path, mod in list(self.metadata_controller.mods_metadata.items()):
+            if mod.published_file_id in wanted:
+                backup.stash(str(mod.published_file_id), path)
+        return backup
+
+    def _do_update_mods_with_steamcmd(self, publishedfileids: list[str]) -> None:
+        """Download mods, replacing installed copies cleanly if configured to."""
+        self._do_download_mods_with_steamcmd(
+            publishedfileids,
+            clean_update=self.settings.steamcmd_delete_before_update,
+        )
+
+    def _do_download_mods_with_steamcmd(
+        self, publishedfileids: list[str], clean_update: bool = False
+    ) -> None:
         # Copy defensively: this can be the same list object as
         # SteamBrowser.downloader_list_mods_tracking (the download button emits
         # it directly), which gets cleared when we close the browser below.
@@ -2504,10 +2544,25 @@ class MainContent(QObject):
                 + self.steamcmd_runner.process.program(),
             )
             return
+        # Offer to set up SteamCMD, then carry on with the download
+        if not self.steamcmd_wrapper.steamcmd or not os.path.exists(
+            self.steamcmd_wrapper.steamcmd
+        ):
+            self.steamcmd_wrapper.on_steamcmd_not_found()
+            if not self.steamcmd_wrapper.setup:
+                return
         # Check for SteamCMD executable
         if self.steamcmd_wrapper.steamcmd and os.path.exists(
             self.steamcmd_wrapper.steamcmd
         ):
+            instance = self.settings.instances[self.settings.current_instance]
+            has_local_folder = bool(instance.local_folder) and os.path.isdir(
+                instance.local_folder
+            )
+            if has_local_folder and not self.steamcmd_wrapper.ensure_mods_link(
+                instance.local_folder, instance.workshop_folder
+            ):
+                return
             if self.steam_browser:
                 # Closing triggers about_to_close, which snapshots the
                 # wait-list before it's cleared (see _open_steam_browser).
@@ -2524,6 +2579,10 @@ class MainContent(QObject):
             self.steamcmd_runner.show()
             self.steamcmd_runner.raise_()
             self.steamcmd_runner.activateWindow()
+            if clean_update and has_local_folder:
+                self.steamcmd_runner.update_backup = self._stash_mods_for_update(
+                    publishedfileids
+                )
             self.steamcmd_runner.message(
                 f"Downloading {len(publishedfileids)} mods with SteamCMD..."
             )
