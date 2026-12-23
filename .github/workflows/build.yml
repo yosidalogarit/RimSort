@@ -64,6 +64,10 @@ jobs:
           fi
         shell: bash
 
+      - name: Mark the upstream release this branch is based on
+        run: git tag v1.17.4 4964bf89
+        shell: bash
+
       - name: Get semantic version
         id: sem_version
         uses: PaulHatch/semantic-version@v6.0.7
