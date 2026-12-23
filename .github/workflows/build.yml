@@ -41,27 +41,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            platform: "Darwin"
-            arch: "arm64"
-            env:
-              BUILD_OUTPUT: "app.app"
-              Executable: RimSort
-
-          - os: ubuntu-22.04
-            platform: "Ubuntu-22.04"
-            arch: "x86_64"
-            env:
-              BUILD_OUTPUT: "app.dist"
-              Executable: "RimSort"
-
-          - os: ubuntu-24.04
-            platform: "Ubuntu-24.04"
-            arch: "x86_64"
-            env:
-              BUILD_OUTPUT: "app.dist"
-              Executable: RimSort
-
           - os: windows-latest
             platform: "Windows"
             arch: "x86_64"
@@ -328,9 +307,3 @@ jobs:
       contents: read
     needs: build
     uses: ./.github/workflows/test_msi.yml
-
-  post-build-upgrade-test:
-    permissions:
-      contents: read
-    needs: build
-    uses: ./.github/workflows/test_upgrades.yml

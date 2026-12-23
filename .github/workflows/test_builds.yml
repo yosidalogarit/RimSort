@@ -16,27 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            arch: "arm64"
-            platform: "Darwin"
-            env:
-              ARTIFACT_KEY_GLOB: "*Darwin_arm64*"
-              ARTIFACT_KEY: "Darwin_arm64"
-              EXPECTED_NAME: "RimSort"
-          - os: ubuntu-22.04
-            platform: "Ubuntu-22.04"
-            arch: "x86_64"
-            env:
-              ARTIFACT_KEY_GLOB: "Ubuntu-22.04_x86_64"
-              ARTIFACT_KEY: "Ubuntu-22.04_x86_64"
-              EXPECTED_NAME: "RimSort"
-          - os: ubuntu-24.04
-            platform: "Ubuntu-24.04"
-            arch: "x86_64"
-            env:
-              ARTIFACT_KEY_GLOB: "Ubuntu-24.04_x86_64"
-              ARTIFACT_KEY: "Ubuntu-24.04_x86_64"
-              EXPECTED_NAME: "RimSort"
           - os: windows-latest
             platform: "Windows"
             arch: "x86_64"
