@@ -78,7 +78,7 @@ RimSort tracks mods you have downloaded via SteamCMD using the
 refreshed.
 
 When checking, RimSort compares the update timestamps recorded for your installed
-SteamCMD mods (the `timeupdated` value in the `.acf` file, or the mod folder's
+SteamCMD mods (the installed `timeupdated` value in the `.acf` file, or the mod folder's
 modification time for mods SteamCMD has no record of) against the latest timestamps
 reported by the Steam WebAPI. Outdated
 mods appear in the *Workshop Mod Updater* panel, where you can re-download them either

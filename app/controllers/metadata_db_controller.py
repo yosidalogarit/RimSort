@@ -283,6 +283,10 @@ class AuxMetadataController(MetadataDbController):
     def update_from_acf(session: Session, acf_path: Path, mod_type: ModType) -> None:
         """Update the aux metadata from an ACF file.
 
+        Versions come from ``WorkshopItemsInstalled``. SteamCMD also writes the
+        latest version to ``WorkshopItemDetails`` when a download fails, so
+        reading it from there makes failed mods look up to date.
+
         :param session: The database session.
         :type session: Session
         :param acf_path: The path to the ACF file.
@@ -300,12 +304,9 @@ class AuxMetadataController(MetadataDbController):
             logger.error(f"Error reading .acf file at {acf_path}: {e}")
             return
 
-        workshop_items = {
-            published_file_id: data
-            for published_file_id, data in acf_data.get("AppWorkshop", {})
-            .get("WorkshopItemDetails", {})
-            .items()
-        }
+        app_workshop = acf_data.get("AppWorkshop", {})
+        workshop_items = app_workshop.get("WorkshopItemDetails", {})
+        installed_items = app_workshop.get("WorkshopItemsInstalled", {})
 
         entries = (
             session.query(AuxMetadataEntry)
@@ -321,7 +322,13 @@ class AuxMetadataController(MetadataDbController):
             if data is None:
                 continue
 
-            entry.acf_time_updated = data.get("timeupdated", -1)
+            installed = installed_items.get(str(entry.published_file_id))
+            if installed is None:
+                entry.acf_time_updated = -1
+                entry.acf_time_touched = -1
+                continue
+
+            entry.acf_time_updated = installed.get("timeupdated", -1)
             entry.acf_time_touched = data.get("timetouched", -1)
 
         session.commit()

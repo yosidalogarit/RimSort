@@ -623,3 +623,40 @@ class TestStoppingAndUnfinishedUpdates:
         assert (mods / "111" / "version").read_text() == "new"
         assert (mods / "222" / "version").read_text() == "old"
         assert updates == [["222"]]
+
+    def test_failure_shows_reason_and_names_without_steam_db(
+        self, tmp_path: Path
+    ) -> None:
+        log = tmp_path / "workshop_log.txt"
+        log.write_text("[AppID 294100] Update canceled: From an earlier run\n")
+        panel = self._panel(tmp_path)
+        del panel._resolve_mod_names
+        panel._pending_steamcmd_batches = []
+        panel.process_killed = False
+        panel.steam_db = {}
+        panel.steamcmd_download_tracking = ["111"]
+        panel.watch_workshop_log(log)
+        reason = 'Install folder not writable (Disk write failure) "C:\\Mods"'
+        with log.open("a") as f:
+            f.write(f"[AppID 294100] Update canceled: {reason}\n" * 2)
+
+        with (
+            patch(
+                "app.windows.runner_panel.show_dialogue_conditional",
+                return_value=QMessageBox.StandardButton.No,
+            ) as prompt,
+            patch(
+                "app.windows.runner_panel.ISteamRemoteStorage_GetPublishedFileDetails",
+                return_value=(
+                    [{"publishedfileid": "111", "title": "Harmony"}],
+                    [],
+                    [],
+                ),
+            ),
+        ):
+            panel.finished()
+
+        assert prompt.call_args.kwargs["details"] == "Harmony"
+        information = prompt.call_args.kwargs["information"]
+        assert information.count("Install folder not writable") == 1
+        assert "earlier run" not in information
