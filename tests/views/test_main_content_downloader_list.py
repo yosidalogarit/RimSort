@@ -26,6 +26,7 @@ def _make_ready_for_steamcmd_download(
     steamcmd_exe = tmp_path / "steamcmd.exe"
     steamcmd_exe.write_text("")
     mc.steamcmd_wrapper.steamcmd = str(steamcmd_exe)
+    mc.steamcmd_wrapper.downloads_write_error.return_value = None  # type: ignore[attr-defined]
     monkeypatch.setattr("app.views.main_content_panel.RunnerPanel", MagicMock())
 
 

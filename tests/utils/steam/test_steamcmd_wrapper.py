@@ -143,3 +143,18 @@ class TestEnsureModsLink:
         assert iface.ensure_mods_link(str(mods), str(link))
         assert list(mods.iterdir()) == []
         assert link.resolve() == link.parent.resolve() / "294100"
+
+    def test_write_check_leaves_nothing_behind(
+        self, iface: SteamcmdInterface, mods: Path
+    ) -> None:
+        assert iface.downloads_write_error() is None  # Not created yet
+        iface.ensure_mods_link(str(mods))
+        assert iface.downloads_write_error() is None
+        assert list(mods.iterdir()) == []
+
+    def test_write_check_reports_denied_folder(
+        self, iface: SteamcmdInterface, mods: Path
+    ) -> None:
+        iface.ensure_mods_link(str(mods))
+        with patch.object(Path, "write_bytes", side_effect=PermissionError("denied")):
+            assert isinstance(iface.downloads_write_error(), PermissionError)

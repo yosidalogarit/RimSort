@@ -2563,6 +2563,22 @@ class MainContent(QObject):
                 instance.local_folder, instance.workshop_folder
             ):
                 return
+            # Before moving anything aside: it could not be put back either
+            write_error = self.steamcmd_wrapper.downloads_write_error()
+            if write_error is not None:
+                logger.error(f"SteamCMD downloads folder not writable: {write_error}")
+                dialogue.show_warning(
+                    title=self.tr("Mods folder is not writable"),
+                    text=self.tr(
+                        "RimSort can't create files in your mods folder, so SteamCMD would fail to download every mod."
+                    ),
+                    information=self.tr(
+                        "Check the folder's permissions and your antivirus, then try again. Nothing was changed."
+                    )
+                    + f"<br><br>{instance.local_folder}",
+                    details=str(write_error),
+                )
+                return
             if self.steam_browser:
                 # Closing triggers about_to_close, which snapshots the
                 # wait-list before it's cleared (see _open_steam_browser).
