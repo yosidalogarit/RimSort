@@ -5,6 +5,7 @@ import pytest
 
 from app.controllers.metadata_db_controller import AuxMetadataController
 from app.models.metadata.metadata_db import AuxMetadataEntry, TagsEntry
+from app.models.metadata.metadata_structure import ModType
 
 
 @pytest.fixture()
@@ -184,3 +185,67 @@ def test_schema_migration_from_legacy_published_file_id(tmp_path: Path) -> None:
 
         # Verify added fields default correctly
         assert entry_a.external_time_created == -1
+
+
+def _write_acf(path: Path, installed: str) -> None:
+    path.write_text(f""""AppWorkshop"
+{{
+	"appid"		"294100"
+	"WorkshopItemsInstalled"
+	{{
+{installed}	}}
+	"WorkshopItemDetails"
+	{{
+		"111"
+		{{
+			"manifest"		"222"
+			"timeupdated"		"2000"
+			"timetouched"		"3000"
+			"latest_timeupdated"		"2000"
+			"latest_manifest"		"222"
+		}}
+	}}
+}}
+""")
+
+
+@pytest.mark.parametrize(
+    ("installed", "expected_updated", "expected_touched"),
+    [
+        pytest.param("", -1, -1, id="failed-first-download"),
+        pytest.param(
+            '\t\t"111"\n\t\t{\n\t\t\t"timeupdated"\t\t"1000"\n\t\t}\n',
+            1000,
+            3000,
+            id="failed-update",
+        ),
+        pytest.param(
+            '\t\t"111"\n\t\t{\n\t\t\t"timeupdated"\t\t"2000"\n\t\t}\n',
+            2000,
+            3000,
+            id="updated",
+        ),
+    ],
+)
+def test_acf_version_is_the_installed_one(
+    temp_db: AuxMetadataController,
+    tmp_path: Path,
+    installed: str,
+    expected_updated: int,
+    expected_touched: int,
+) -> None:
+    """SteamCMD lists the latest version in the details of failed downloads."""
+    acf = tmp_path / "appworkshop_294100.acf"
+    _write_acf(acf, installed)
+    with temp_db.Session() as session:
+        entry = temp_db.get_or_create(session, tmp_path / "111")
+        entry.type = str(ModType.STEAM_CMD)
+        entry.published_file_id = "111"
+        # Left over from a version that trusted the details section
+        entry.acf_time_updated = 2000
+        session.commit()
+
+        temp_db.update_from_acf(session, acf, ModType.STEAM_CMD)
+
+        assert int(entry.acf_time_updated) == expected_updated
+        assert int(entry.acf_time_touched) == expected_touched
