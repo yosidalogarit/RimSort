@@ -8,41 +8,29 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - name: Download mods across drives through a junction
+      - uses: actions/checkout@v4
+      - name: Run the diagnostic against healthy and blocked folders
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue'
-          $prefix = 'C:\rs\Default'; $id = '2896548513'
-          New-Item -ItemType Directory -Force "$prefix\steamcmd", "$prefix\steam\steamapps\workshop\content" | Out-Null
-          Invoke-WebRequest 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip' -OutFile C:\rs\s.zip -UseBasicParsing
-          Expand-Archive C:\rs\s.zip "$prefix\steamcmd"
-          & "$prefix\steamcmd\steamcmd.exe" +quit | Out-Null
-          $link = "$prefix\steam\steamapps\workshop\content\294100"
-          $acf = "$prefix\steam\steamapps\workshop\appworkshop_294100.acf"
-          $log = "$prefix\steamcmd\logs\workshop_log.txt"
-          Set-Content C:\rs\script.txt "force_install_dir `"$prefix\steam`"`nlogin anonymous`nworkshop_download_item 294100 $id validate`nquit`n" -Encoding ascii
-          function Try-Download($name, $mods) {
-            if (Test-Path $link) { cmd /c rmdir $link }
-            cmd /c mklink /J $link $mods | Out-Null
-            $before = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
-            & "$prefix\steamcmd\steamcmd.exe" '+runscript "C:\rs\script.txt"' | Out-Null
-            Write-Host "=== $name -> files: $(@(Get-ChildItem $mods\$id -Recurse -File -Force -ErrorAction SilentlyContinue).Count)"
-            Get-Content $log | Select-Object -Skip $before | Select-String 'canceled|result :|fail|error|denied' | ForEach-Object { Write-Host "    $($_.Line)" }
-          }
-          function Age-Acf { (Get-Content $acf -Raw) -replace '1796559801','1700000000' -replace '7223599773045793545','1111111111111111111' | Set-Content $acf -Encoding ascii }
-          New-Item -ItemType Directory D:\rs\Mods | Out-Null
-          Try-Download 'fresh, C: to D:' 'D:\rs\Mods'
-          Age-Acf; Set-Content "D:\rs\Mods\$id\About\About.xml" old
-          Try-Download 'update of an existing mod' 'D:\rs\Mods'
-          Age-Acf; Set-Content "D:\rs\Mods\$id\About\About.xml" old
-          Get-ChildItem "D:\rs\Mods\$id" -Recurse -File | ForEach-Object { $_.IsReadOnly = $true }
-          Try-Download 'existing files read-only' 'D:\rs\Mods'
-          Remove-Item $acf
-          Try-Download 'existing read-only files, no record' 'D:\rs\Mods'
-          New-Item -ItemType Directory D:\rs\Mods2 | Out-Null; Remove-Item $acf -ErrorAction SilentlyContinue
-          attrib +r D:\rs\Mods2
-          Try-Download 'Mods folder read-only attribute' 'D:\rs\Mods2'
-          New-Item -ItemType Directory D:\rs\Mods3 | Out-Null; Remove-Item $acf -ErrorAction SilentlyContinue
-          icacls D:\rs\Mods3 /deny '*S-1-1-0:(OI)(CI)(WD,AD)' | Out-Null
-          Try-Download 'writes denied by permissions' 'D:\rs\Mods3'
+          $m = 'D:\Data\RimWorld\Mods'; $r = "$env:LOCALAPPDATA\RimSort\instances\Default"
+          New-Item -ItemType Directory -Force "$m\111", "$r\steamcmd", "$r\steam\steamapps\workshop\content" | Out-Null
+          Set-Content "$m\111\a.txt" a
+          Invoke-WebRequest 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip' -OutFile "$env:TEMP\s.zip" -UseBasicParsing
+          Expand-Archive "$env:TEMP\s.zip" "$r\steamcmd"
+          & "$r\steamcmd\steamcmd.exe" +quit | Out-Null
+          cmd /c mklink /J "$r\steam\steamapps\workshop\content\294100" $m | Out-Null
+          function Diag($n) { Write-Host "=== $n"; powershell -NoProfile -ExecutionPolicy Bypass -File tmpcheck\diag.ps1 2>&1 | ForEach-Object { Write-Host "    $_" } }
+          function Real($n) { Write-Host "=== RimSort-style download: $n"; & "$r\steamcmd\steamcmd.exe" +force_install_dir "$r\steam" +login anonymous +workshop_download_item 294100 2896548513 +quit | Select-String 'Success|ERROR' | ForEach-Object { Write-Host "    $($_.Line)" } }
+          Diag 'healthy'
+          icacls $m /deny '*S-1-1-0:(OI)(CI)(WD,AD)' | Out-Null
+          Diag 'deny rule'; Real 'deny rule'
+          icacls $m /reset /T /C /Q | Out-Null
+          Real 'deny rule after reset'
+          icacls "$m\*" /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' /T /C /Q | Out-Null
+          icacls $m /setowner '*S-1-5-18' /C /Q | Out-Null; icacls $m /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' /C /Q | Out-Null
+          Diag 'access removed'
+          takeown /F $m /R /D Y | Out-Null; icacls $m /reset /T /C /Q | Out-Null
+          Real 'access removed, after takeown and reset'
+          Write-Host "=== old file intact: $(Get-Content "$m\111\a.txt")"
           exit 0
