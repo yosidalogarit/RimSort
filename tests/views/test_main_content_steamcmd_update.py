@@ -22,6 +22,7 @@ def ready(
     (mods / "111" / "version").write_text("old")
 
     mc.steamcmd_wrapper.steamcmd = str(steamcmd_exe)
+    mc.steamcmd_wrapper.downloads_write_error.return_value = None  # type: ignore[attr-defined]
     mc.steam_browser = None
     mc.steamcmd_runner = None
     instance = mc.settings.instances[mc.settings.current_instance]
@@ -66,6 +67,22 @@ def test_refused_update_leaves_mod_installed(
 
     mc.steamcmd_wrapper.download_mods.assert_not_called()  # type: ignore[attr-defined]
     assert (mods / "111" / "version").read_text() == "old"
+
+
+def test_unwritable_mods_folder_stops_before_moving_mods(
+    ready: tuple[MainContent, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mc, mods = ready
+    warning = MagicMock()
+    monkeypatch.setattr("app.views.main_content_panel.dialogue.show_warning", warning)
+    mc.settings.steamcmd_delete_before_update = True
+    mc.steamcmd_wrapper.downloads_write_error.return_value = PermissionError("denied")  # type: ignore[attr-defined]
+
+    mc._do_update_mods_with_steamcmd(["111"])
+
+    mc.steamcmd_wrapper.download_mods.assert_not_called()  # type: ignore[attr-defined]
+    assert (mods / "111" / "version").read_text() == "old"
+    assert warning.call_args.kwargs["details"] == "denied"
 
 
 @pytest.mark.parametrize("accepted", [True, False])

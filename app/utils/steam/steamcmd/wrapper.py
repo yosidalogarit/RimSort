@@ -660,6 +660,26 @@ class SteamcmdInterface:
             return False
         return self.create_symlink(local_mods_path, str(link), show_dialogues=False)
 
+    def downloads_write_error(self) -> OSError | None:
+        """Check that new files can be created where SteamCMD puts mods.
+
+        SteamCMD does the same check for every mod, and only reports
+        "I/O Operation Failed" when it does not pass.
+
+        :return: The error, or None if the folder is writable or missing.
+        """
+        folder = Path(self.steamcmd_content_path) / "294100"
+        if not folder.is_dir():
+            return None
+        # Not tempfile: on Windows it retries for a very long time when denied
+        probe = folder / f".rimsort_write_{os.getpid()}"
+        try:
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError as e:
+            return e
+        return None
+
     def check_for_steamcmd(self, prefix: str) -> bool:
         executable_name = os.path.split(self.steamcmd)[1] if self.steamcmd else None
         if executable_name is None:
