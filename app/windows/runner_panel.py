@@ -1,7 +1,9 @@
 import os
 from collections.abc import Mapping, Sequence
+from html import escape
+from pathlib import Path
 from platform import system
-from re import compile, search
+from re import compile, findall, search
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -62,6 +64,8 @@ class RunnerPanel(QWidget):
 
     closing_signal = Signal()
     update_backup: ModUpdateBackup | None = None
+    _workshop_log_path: Path | None = None
+    _workshop_log_offset: int = 0
 
     def __init__(
         self,
@@ -745,6 +749,27 @@ class RunnerPanel(QWidget):
         self.process.finished.connect(self.finished)
         self.process.start()
 
+    def watch_workshop_log(self, log_path: Path) -> None:
+        """Remember where SteamCMD's Workshop log ends before a download."""
+        self._workshop_log_path = log_path
+        try:
+            self._workshop_log_offset = log_path.stat().st_size
+        except OSError:
+            self._workshop_log_offset = 0
+
+    def _failure_reasons(self) -> list[str]:
+        """Return the distinct reasons SteamCMD logged for this download."""
+        if self._workshop_log_path is None:
+            return []
+        try:
+            data = self._workshop_log_path.read_bytes()
+        except OSError:
+            return []
+        if len(data) < self._workshop_log_offset:
+            self._workshop_log_offset = 0  # The log was rotated
+        text = data[self._workshop_log_offset :].decode("utf-8", errors="replace")
+        return list(dict.fromkeys(findall(r"Update canceled: ([^\r\n]+)", text)))[:3]
+
     def _restore_unfinished_updates(self) -> None:
         """Put back the installed copy of any mod that did not update."""
         if self.update_backup is None:
@@ -791,6 +816,10 @@ class RunnerPanel(QWidget):
         # Resolve mod names for failed downloads
         pfids_to_name = self._resolve_mod_names()
 
+        reasons = self._failure_reasons()
+        for reason in reasons:
+            self.message(f"SteamCMD could not install the update: {reason}")
+
         # Compile details of failed mods for the report
         details = "\n".join(
             f"{pfids_to_name.get(pfid, f'Mod name not found (ID: {pfid})')}"
@@ -803,6 +832,7 @@ class RunnerPanel(QWidget):
                 "SteamCMD failed to download mod(s)! Would you like to retry download of the mods that failed?<br><br>"
                 "Click 'Show Details' to see a list of mods that failed."
             ),
+            information="<br>".join(escape(reason) for reason in reasons),
             details=details,
         )
         if answer == QMessageBox.StandardButton.Yes:
@@ -831,17 +861,13 @@ class RunnerPanel(QWidget):
         failed_mods_no_names = []
 
         # First try to resolve from local database
-        if self.steam_db:
-            for failed_mod_pfid in self.steamcmd_download_tracking:
-                mod_info = self.steam_db.get(failed_mod_pfid)
-                if mod_info:
-                    mod_name = mod_info.steamName or mod_info.name
-                    if mod_name:
-                        pfids_to_name[failed_mod_pfid] = mod_name
-                    else:
-                        failed_mods_no_names.append(failed_mod_pfid)
-                else:
-                    failed_mods_no_names.append(failed_mod_pfid)
+        for failed_mod_pfid in self.steamcmd_download_tracking:
+            mod_info = self.steam_db.get(failed_mod_pfid)
+            mod_name = (mod_info.steamName or mod_info.name) if mod_info else None
+            if mod_name:
+                pfids_to_name[failed_mod_pfid] = mod_name
+            else:
+                failed_mods_no_names.append(failed_mod_pfid)
 
         # For mods not found in local DB, try Steam API
         if failed_mods_no_names:

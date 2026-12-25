@@ -297,6 +297,14 @@ class SteamcmdInterface:
     def console_log_path(self) -> Path:
         return Path(self.steamcmd_install_path) / "logs" / "console_log.txt"
 
+    @property
+    def workshop_log_path(self) -> Path:
+        """Log holding the reasons for failed downloads, unlike the console log."""
+        if self.system == "Linux":
+            home = Path(self.steamcmd_prefix).expanduser().resolve() / "home"
+            return home / "Steam" / "logs" / "workshop_log.txt"
+        return self.console_log_path.with_name("workshop_log.txt")
+
     def _get_process_environment(self) -> dict[str, str] | None:
         """Return an isolated environment for SteamCMD on Linux.
 
@@ -407,6 +415,7 @@ class SteamcmdInterface:
         script_path = self._build_download_script(first_batch)
         runner.message(f"Compiled & using script: {script_path}")
         runner._steamcmd_console_log_path = str(self.console_log_path)
+        runner.watch_workshop_log(self.workshop_log_path)
         program, script_args = apply_launch_prefix(
             self.steamcmd, [f'+runscript "{script_path}"']
         )
